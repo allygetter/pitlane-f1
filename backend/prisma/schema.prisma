@@ -1,0 +1,372 @@
+// ============================================================
+// PitLane — Prisma Schema
+// Designed to scale to 1M+ users
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// USERS & AUTH
+// ─────────────────────────────────────────────
+
+model User {
+  id              String   @id @default(cuid())
+  username        String   @unique @db.VarChar(30)
+  email           String   @unique @db.VarChar(255)
+  passwordHash    String
+  displayName     String?  @db.VarChar(60)
+  bio             String?  @db.VarChar(500)
+  avatarUrl       String?
+  favoriteDriver  String?  // e.g. "max_verstappen"
+  favoriteTeam    String?  // e.g. "red_bull"
+  isVerified      Boolean  @default(false)
+  isAdmin         Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  raceLogs        RaceLog[]
+  reviews         Review[]
+  reviewLikes     ReviewLike[]
+  comments        Comment[]
+  commentLikes    CommentLike[]
+  watchlist       Watchlist[]
+  following       Follow[]        @relation("follower")
+  followers       Follow[]        @relation("following")
+  notifications   Notification[]  @relation("recipient")
+  sentNotifs      Notification[]  @relation("actor")
+  activities      Activity[]
+
+  @@index([username])
+  @@index([email])
+  @@index([createdAt])
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower    User @relation("follower", fields: [followerId], references: [id], onDelete: Cascade)
+  following   User @relation("following", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@index([followerId])
+  @@index([followingId])
+}
+
+// ─────────────────────────────────────────────
+// F1 CONTENT (cached from Ergast API)
+// ─────────────────────────────────────────────
+
+model Season {
+  id        String   @id @default(cuid())
+  year      Int      @unique
+  url       String?
+  races     Race[]
+  createdAt DateTime @default(now())
+
+  @@index([year])
+}
+
+model Race {
+  id           String   @id @default(cuid())
+  ergastId     String   @unique  // e.g. "2023_1"
+  season       Int
+  round        Int
+  raceName     String
+  circuitId    String
+  circuitName  String
+  country      String
+  locality     String
+  lat          Float?
+  lng          Float?
+  date         DateTime
+  time         String?
+  url          String?
+  wikipediaUrl String?
+  imageUrl     String?
+
+  // Aggregated stats (denormalised for performance)
+  totalLogs    Int      @default(0)
+  totalReviews Int      @default(0)
+  avgRating    Float?
+  popularityScore Float @default(0)
+
+  seasonRef    Season   @relation(fields: [season], references: [year])
+  raceLogs     RaceLog[]
+  reviews      Review[]
+  watchlist    Watchlist[]
+  results      RaceResult[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([season])
+  @@index([circuitId])
+  @@index([date])
+  @@index([popularityScore])
+  @@index([avgRating])
+}
+
+model Driver {
+  id            String  @id @default(cuid())
+  driverId      String  @unique // Ergast driverId
+  code          String? @db.VarChar(3)
+  number        Int?
+  firstName     String
+  lastName      String
+  nationality   String?
+  dob           DateTime?
+  url           String?
+  imageUrl      String?
+  updatedAt     DateTime @updatedAt
+
+  results       RaceResult[]
+
+  @@index([driverId])
+  @@index([lastName])
+}
+
+model Constructor {
+  id              String  @id @default(cuid())
+  constructorId   String  @unique // Ergast constructorId
+  name            String
+  nationality     String?
+  url             String?
+  imageUrl        String?
+  updatedAt       DateTime @updatedAt
+
+  results         RaceResult[]
+
+  @@index([constructorId])
+}
+
+model RaceResult {
+  id            String  @id @default(cuid())
+  raceId        String
+  driverId      String
+  constructorId String
+  grid          Int?
+  position      Int?
+  positionText  String?
+  points        Float   @default(0)
+  laps          Int?
+  status        String?
+  fastestLap    Boolean @default(false)
+  fastestLapTime String?
+
+  race        Race        @relation(fields: [raceId], references: [id], onDelete: Cascade)
+  driver      Driver      @relation(fields: [driverId], references: [id])
+  constructor Constructor @relation(fields: [constructorId], references: [id])
+
+  @@unique([raceId, driverId])
+  @@index([raceId])
+  @@index([driverId])
+  @@index([constructorId])
+}
+
+// ─────────────────────────────────────────────
+// SOCIAL — LOGS, REVIEWS, LIKES, COMMENTS
+// ─────────────────────────────────────────────
+
+model RaceLog {
+  id          String    @id @default(cuid())
+  userId      String
+  raceId      String
+  rating      Float?    // 0.5–5.0 in 0.5 increments
+  watchedAt   DateTime  @default(now())
+  rewatchCount Int      @default(0)
+  containsSpoilers Boolean @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  race        Race      @relation(fields: [raceId], references: [id], onDelete: Cascade)
+  review      Review?
+
+  @@unique([userId, raceId])
+  @@index([userId])
+  @@index([raceId])
+  @@index([watchedAt])
+  @@index([rating])
+}
+
+model Review {
+  id               String    @id @default(cuid())
+  userId           String
+  raceId           String
+  raceLogId        String?   @unique
+  content          String    @db.Text
+  containsSpoilers Boolean   @default(false)
+  likeCount        Int       @default(0)
+  commentCount     Int       @default(0)
+  isPinned         Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  race        Race          @relation(fields: [raceId], references: [id], onDelete: Cascade)
+  raceLog     RaceLog?      @relation(fields: [raceLogId], references: [id])
+  likes       ReviewLike[]
+  comments    Comment[]
+
+  @@unique([userId, raceId])
+  @@index([userId])
+  @@index([raceId])
+  @@index([createdAt])
+  @@index([likeCount])
+}
+
+model ReviewLike {
+  id        String   @id @default(cuid())
+  userId    String
+  reviewId  String
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  review Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, reviewId])
+  @@index([reviewId])
+}
+
+model Comment {
+  id        String    @id @default(cuid())
+  userId    String
+  reviewId  String
+  parentId  String?   // For nested comments
+  content   String    @db.VarChar(1000)
+  likeCount Int       @default(0)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  review    Review        @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  parent    Comment?      @relation("replies", fields: [parentId], references: [id])
+  replies   Comment[]     @relation("replies")
+  likes     CommentLike[]
+
+  @@index([reviewId])
+  @@index([userId])
+  @@index([parentId])
+}
+
+model CommentLike {
+  id        String   @id @default(cuid())
+  userId    String
+  commentId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, commentId])
+  @@index([commentId])
+}
+
+model Watchlist {
+  id        String   @id @default(cuid())
+  userId    String
+  raceId    String
+  createdAt DateTime @default(now())
+
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  race      Race @relation(fields: [raceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, raceId])
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// ACTIVITY FEED & NOTIFICATIONS
+// ─────────────────────────────────────────────
+
+enum ActivityType {
+  LOGGED_RACE
+  RATED_RACE
+  WROTE_REVIEW
+  LIKED_REVIEW
+  COMMENTED
+  FOLLOWED_USER
+  ADDED_WATCHLIST
+}
+
+model Activity {
+  id         String       @id @default(cuid())
+  userId     String
+  type       ActivityType
+  raceId     String?
+  reviewId   String?
+  targetUserId String?
+  createdAt  DateTime     @default(now())
+
+  user       User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
+enum NotificationType {
+  NEW_FOLLOWER
+  REVIEW_LIKED
+  REVIEW_COMMENTED
+  COMMENT_REPLIED
+  MENTIONED
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  recipientId String
+  actorId     String
+  type        NotificationType
+  entityId    String?          // reviewId, commentId, etc.
+  message     String
+  isRead      Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+
+  recipient   User @relation("recipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  actor       User @relation("actor", fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, isRead])
+  @@index([recipientId, createdAt])
+}
+
+// ─────────────────────────────────────────────
+// LISTS & TAGGING (extensible)
+// ─────────────────────────────────────────────
+
+model UserList {
+  id          String   @id @default(cuid())
+  userId      String
+  title       String   @db.VarChar(100)
+  description String?  @db.VarChar(500)
+  isPublic    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  entries     UserListEntry[]
+
+  @@index([userId])
+}
+
+model UserListEntry {
+  id        String   @id @default(cuid())
+  listId    String
+  raceId    String
+  position  Int      @default(0)
+  note      String?  @db.VarChar(300)
+  addedAt   DateTime @default(now())
+
+  list      UserList @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@unique([listId, raceId])
+  @@index([listId])
+}

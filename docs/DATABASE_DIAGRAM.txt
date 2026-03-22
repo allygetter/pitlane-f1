@@ -1,0 +1,133 @@
+
+══════════════════════════════════════════════════════════════════
+ PITLANE — DATABASE RELATIONSHIPS DIAGRAM
+══════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────┐
+│                         USERS & AUTH                            │
+│                                                                 │
+│  ┌──────────┐    ┌──────────┐                                   │
+│  │   User   │◄──►│  Follow  │  (self-referential M:M)           │
+│  │──────────│    │──────────│                                   │
+│  │ id (PK)  │    │follower  │                                   │
+│  │ username │    │following │                                   │
+│  │ email    │    └──────────┘                                   │
+│  │ passHash │                                                   │
+│  │ bio      │                                                   │
+│  │ avatar   │                                                   │
+│  └────┬─────┘                                                   │
+│       │                                                         │
+└───────┼─────────────────────────────────────────────────────────┘
+        │
+        │  1:M relationships from User
+        │
+        ├──────────────────────────────────────────────────────────┐
+        │                                                          │
+┌───────▼────────────────────────────────────────────────────────┐│
+│                     F1 CONTENT (Cached)                        ││
+│                                                                ││
+│  ┌──────────┐  1:M  ┌──────────────┐                          ││
+│  │  Season  │──────►│     Race     │                          ││
+│  │──────────│       │──────────────│                          ││
+│  │ year(PK) │       │ id (PK)      │                          ││
+│  │ url      │       │ ergastId (UQ)│                          ││
+│  └──────────┘       │ season (FK)  │                          ││
+│                      │ round        │                          ││
+│                      │ raceName     │                          ││
+│                      │ circuitId    │                          ││
+│                      │ country      │                          ││
+│                      │ date         │                          ││
+│                      │ avgRating ◄──┼── denormalized           ││
+│                      │ totalLogs ◄──┼── denormalized           ││
+│                      │ popularity ◄─┼── denormalized           ││
+│                      └──────┬───────┘                          ││
+│                             │                                  ││
+│                      ┌──────▼───────┐   ┌────────────────┐    ││
+│                      │ RaceResult   │   │    Driver      │    ││
+│                      │──────────────│   │────────────────│    ││
+│                      │ raceId (FK)  │──►│ driverId (UQ)  │    ││
+│                      │ driverId(FK) │   │ firstName      │    ││
+│                      │ constr.(FK)  │   │ lastName       │    ││
+│                      │ position     │   │ code           │    ││
+│                      │ points       │   │ nationality    │    ││
+│                      │ fastestLap   │   └────────────────┘    ││
+│                      └──────────────┘                          ││
+│                             │            ┌──────────────────┐  ││
+│                             └───────────►│  Constructor     │  ││
+│                                          │──────────────────│  ││
+│                                          │ constructorId(UQ)│  ││
+│                                          │ name             │  ││
+│                                          └──────────────────┘  ││
+└────────────────────────────────────────────────────────────────┘│
+                                                                   │
+┌──────────────────────────────────────────────────────────────────┘
+│
+│  User social actions:
+│
+│  ┌──────────┐   1:1   ┌──────────┐  0:1   ┌──────────┐
+│  │ RaceLog  │────────►│  Review  │───────►│ RaceLog  │
+│  │──────────│         │──────────│         │ (back)   │
+│  │ userId   │         │ userId   │         └──────────┘
+│  │ raceId   │         │ raceId   │
+│  │ rating   │         │ content  │──────┐  1:M  ┌──────────┐
+│  │ watchedAt│         │ likeCount│      └───────►│ Comment  │
+│  └──────────┘         │ spoiler  │              │──────────│
+│       │               └────┬─────┘              │ parentId ◄─ self-ref
+│       │                    │                    │ content  │
+│       │               1:M  │                    └────┬─────┘
+│       │          ┌─────────▼────┐                   │
+│       │          │ ReviewLike   │              1:M   │
+│       │          │──────────────│          ┌─────────▼────┐
+│       │          │ userId       │          │ CommentLike  │
+│       │          │ reviewId     │          └──────────────┘
+│       │          └──────────────┘
+│       │
+│  1:M  │  ┌──────────┐    ┌──────────┐    ┌──────────────┐
+│       └──►Watchlist │    │ Activity │    │Notification  │
+│          │──────────│    │──────────│    │──────────────│
+│          │ userId   │    │ userId   │    │ recipientId  │
+│          │ raceId   │    │ type     │    │ actorId      │
+│          └──────────┘    │ raceId?  │    │ type         │
+│                          └──────────┘    │ isRead       │
+│                                          └──────────────┘
+│
+│  ┌──────────┐  1:M  ┌──────────────┐
+│  │ UserList │──────►│UserListEntry │
+│  │──────────│       │──────────────│
+│  │ userId   │       │ listId       │
+│  │ title    │       │ raceId       │
+│  │ isPublic │       │ position     │
+│  └──────────┘       └──────────────┘
+│
+══════════════════════════════════════════════════════════════════
+ KEY CONSTRAINTS & INDEXES
+══════════════════════════════════════════════════════════════════
+
+ Unique constraints:
+ • User(username), User(email)
+ • Follow(followerId, followingId)
+ • Race(ergastId)
+ • Season(year)
+ • Driver(driverId), Constructor(constructorId)
+ • RaceResult(raceId, driverId)
+ • RaceLog(userId, raceId)      ← one log per race per user
+ • Review(userId, raceId)       ← one review per race per user
+ • ReviewLike(userId, reviewId)
+ • CommentLike(userId, commentId)
+ • Watchlist(userId, raceId)
+
+ Composite indexes for query performance:
+ • Activity(userId, createdAt DESC)
+ • Notification(recipientId, isRead)
+ • Review(raceId, likeCount DESC)
+ • RaceLog(userId, watchedAt DESC)
+ • Race(popularityScore DESC)
+ • Race(avgRating DESC)
+
+ Cascade deletes:
+ • User → RaceLogs, Reviews, Comments, Likes, Follows,
+          Watchlist, Activities, Notifications
+ • Race → RaceResults
+ • Review → Comments, ReviewLikes
+ • Comment → CommentLikes, Replies
+ • UserList → UserListEntries
